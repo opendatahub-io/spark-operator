@@ -319,34 +319,31 @@ func start() {
 
 	// Create the client rest config. Use kubeConfig if given, otherwise assume in-cluster.
 	cfg, err := ctrl.GetConfig()
-	cfg.WarningHandler = rest.NoWarnings{}
 	if err != nil {
 		logger.Error(err, "failed to get kube config")
 		os.Exit(1)
 	}
 
+	cfg.WarningHandler = rest.NoWarnings{}
 	cfg.QPS = kubeAPIQPS
 	cfg.Burst = kubeAPIBurst
 
-	// Fetch the OpenShift cluster TLS profile (or hardened defaults) before
-	// creating the manager so metrics and REST submission share one policy.
-	mgr, tlsOptions, profileResult, err := newManagerWithTLSProfile(
-		func() (operatortls.FetchResult, error) {
-			return operatortls.FetchTLSProfile(cfg, operatorscheme.ControllerScheme)
-		},
-		func(tlsOptions []func(*tls.Config)) (ctrl.Manager, error) {
-			mgr, err := ctrl.NewManager(cfg, ctrl.Options{
-				Scheme: operatorscheme.ControllerScheme,
-				Cache:  newCacheOptions(),
-				Client: client.Options{
-					Cache: &client.CacheOptions{
-						// TODO: If Ingress reconciliation is added, move these to ByObject with a label selector.
-						// Currently write-only (created with OwnerReferences, no Watches/Owns registered).
-						DisableFor: []client.Object{
-							&networkingv1.Ingress{},
-							&extensionsv1beta1.Ingress{},
-						},
-					},
+	// Create the manager.
+	tlsOptions, err := operatortls.SetupTLS("metric", tlsMinVersion, tlsCipherSuites)
+	if err != nil {
+		logger.Error(err, "Failed to set up TLS")
+		os.Exit(1)
+	}
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		Scheme: operatorscheme.ControllerScheme,
+		Cache:  newCacheOptions(),
+		Client: client.Options{
+			Cache: &client.CacheOptions{
+				// TODO: If Ingress reconciliation is added, move these to ByObject with a label selector.
+				// Currently write-only (created with OwnerReferences, no Watches/Owns registered).
+				DisableFor: []client.Object{
+					&networkingv1.Ingress{},
+					&extensionsv1beta1.Ingress{},
 				},
 				Metrics: newMetricsOptions(metricsBindAddress, secureMetrics, metricsCertDir, tlsOptions),
 				WebhookServer: ctrlwebhook.NewServer(ctrlwebhook.Options{

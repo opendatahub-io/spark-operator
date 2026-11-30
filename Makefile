@@ -59,10 +59,10 @@ KIND_KUBE_CONFIG ?= $(HOME)/.kube/config
 LOCALBIN ?= $(shell pwd)/bin
 
 ## Versions
-CONTROLLER_TOOLS_VERSION ?= v0.20.1
-KIND_VERSION ?= v0.31.0
-KIND_K8S_VERSION ?= v1.35.0
-ENVTEST_VERSION ?= release-0.20
+CONTROLLER_TOOLS_VERSION ?= v0.23.0
+KIND_VERSION ?= v0.33.0
+KIND_K8S_VERSION ?= v1.37.0
+ENVTEST_VERSION ?= release-0.25
 # ENVTEST_K8S_VERSION is the version of Kubernetes to use for setting up ENVTEST binaries (i.e. 1.31)
 ENVTEST_K8S_VERSION ?= $(shell go list -m -f "{{ .Version }}" k8s.io/api | awk -F'[v.]' '{printf "1.%d", $$3}')
 GOLANGCI_LINT_VERSION ?= v2.12.2
@@ -70,7 +70,7 @@ GEN_CRD_API_REFERENCE_DOCS_VERSION ?= v0.3.0
 HELM_VERSION ?= $(shell grep -e '^[[:space:]]*helm.sh/helm/v3 v' test/e2e/go.mod | cut -d ' ' -f 2)
 HELM_UNITTEST_VERSION ?= 0.8.2
 HELM_DOCS_VERSION ?= v1.14.2
-CODE_GENERATOR_VERSION ?= v0.35.4
+CODE_GENERATOR_VERSION ?= v0.37.1
 SHFMT_VERSION ?= v3.13.1
 SHELLCHECK_VERSION ?= v0.11.0
 
@@ -117,6 +117,10 @@ print-%: ; @echo $*=$($*)
 ##@ Development
 
 CONTROLLER_GEN_PATHS := ./api/...;./cmd/...;./internal/...
+
+# Year-less boilerplate header prepended to generated manifests (controller-gen
+# emits none). The boilerplate CI check uses the templates from kubeflow/testing.
+BOILERPLATE_HEADER := hack/boilerplate/boilerplate.sh.txt
 
 # Year-less boilerplate header prepended to generated manifests (controller-gen
 # emits none). The boilerplate CI check uses the templates from kubeflow/testing.
@@ -239,14 +243,12 @@ verify-spark-version: ## Verify managed Spark runtime references are consistent.
 ##@ Kustomize
 
 .PHONY: kustomize-set-image
-kustomize-set-image: ## Update Kustomize image parameters and the public ConfigMap from VERSION.
+kustomize-set-image: ## Update the Kustomize image tag (no leading "v") and public ConfigMap version from VERSION file.
 	@VERSION=$$(cat VERSION) && TAG=$${VERSION#v} && \
-	IMAGE="quay.io/opendatahub/spark-operator:v$$TAG" && \
-	sed -i.bak "s|SPARK_OPERATOR_CONTROLLER_IMAGE=.*|SPARK_OPERATOR_CONTROLLER_IMAGE=$$IMAGE|" config/default/params.env && \
-	sed -i.bak "s|SPARK_OPERATOR_WEBHOOK_IMAGE=.*|SPARK_OPERATOR_WEBHOOK_IMAGE=$$IMAGE|" config/default/params.env && \
+	sed -i.bak "s|    newTag: .*|    newTag: $$TAG|" config/default/kustomization.yaml && \
 	sed -i.bak "s|      - kubeflow_spark_version=.*|      - kubeflow_spark_version=$$VERSION|" config/public/kustomization.yaml && \
-	rm -f config/default/params.env.bak config/public/kustomization.yaml.bak && \
-	echo "Updated params.env image to $$IMAGE and kubeflow_spark_version to $$VERSION"
+	rm -f config/default/kustomization.yaml.bak config/public/kustomization.yaml.bak && \
+	echo "Updated kustomize image tag to $$TAG and kubeflow_spark_version to $$VERSION"
 
 .PHONY: kustomize-lint
 kustomize-lint: ## Validate Kustomize build output (no cluster needed).
@@ -392,12 +394,6 @@ kind-load-image: kind-create-cluster docker-build ## Load the image into the kin
 # the same tag used by examples/spark-pi.yaml so manual e2e checks line up with
 # the canonical example. Override on the command line if you need a different one.
 SPARK_IMAGE ?= docker.io/apache/spark:4.2.1@sha256:0cb70cf0193ec81c93c6c47078208512bbe659dd9dc89535dd2773826f0ea2bf
-
-# SPARK_IMAGE_PLATFORM is the single platform loaded into the kind cluster. The
-# nodes only ever run the host architecture, so there is nothing to gain from
-# carrying the others.
-SPARK_IMAGE_PLATFORM ?= linux/$(shell go env GOARCH)
-SPARK_IMAGE_ARCHIVE ?= $(LOCALBIN)/spark-image.tar
 
 .PHONY: kind-load-spark-image
 kind-load-spark-image: kind-create-cluster ## Pull the Spark runtime image and load it into the kind cluster.
