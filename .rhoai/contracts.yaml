@@ -20,13 +20,13 @@ kind: ContractSet
 metadata:
   name: spark-operator
 spec:
-  # Repository default baseline: b43103900e5fcb2f665f1f16220edc49aa116c6c,
-  # the newest GA release tag spark-operator-2.4.0. Verified 2026-11-20.
+  # Repository default baseline: bf909c6e354deff65a4742ad7c874f0af9cd9137,
+  # the newest ODH GA release tag odh-3.6.0. Verified 2026-11-30.
   # Moving the baseline forward needs approval from someone other than the
   # author.
   baseline:
     refs:
-      - b43103900e5fcb2f665f1f16220edc49aa116c6c
+      - bf909c6e354deff65a4742ad7c874f0af9cd9137
   # Spark Operator has no REST API: this repository ships CRD-driven
   # controllers. The one OpenAPI document is api/openapi-spec/swagger.json,
   # a definitions-only file (zero paths) that openapi-gen writes from the

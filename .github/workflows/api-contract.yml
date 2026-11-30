@@ -23,10 +23,10 @@ name: API contract
 # https://github.com/red-hat-data-services/api-contract-tests/blob/main/docs/releasing.md
 # before changing the pin.
 #
-# Baseline: b43103900e5fcb2f665f1f16220edc49aa116c6c, the commit of tag
-# spark-operator-2.4.0, the newest GA release (ignoring the RC pre-release
-# spark-operator-2.5.0-rc.0). Verified 2026-11-20. Moving the baseline
-# forward needs approval from someone other than the author of the change.
+# Baseline: bf909c6e354deff65a4742ad7c874f0af9cd9137, the commit of tag
+# odh-3.6.0 (newest ODH GA release). Verified 2026-11-30. Moving the
+# baseline forward needs approval from someone other than the author of
+# the change.
 
 on:
   pull_request:
@@ -44,19 +44,16 @@ jobs:
     uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-crd-check.yml@latest
     with:
       crd-glob: config/crd/bases/*.yaml
-      baseline-refs: b43103900e5fcb2f665f1f16220edc49aa116c6c  # spark-operator-2.4.0
+      baseline-refs: bf909c6e354deff65a4742ad7c874f0af9cd9137  # odh-3.6.0
       mode: enforce
 
   # CRD compatibility for the ODH SparkOperator module CRD
   # (components.platform.opendatahub.io/SparkOperator).
-  # This CRD was introduced after the spark-operator-2.4.0 GA release and
-  # does not exist at that baseline; the baseline is the current main HEAD
-  # at the time of onboarding.
   crd-contract-module:
     uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-crd-check.yml@latest
     with:
       crd-glob: spark-operator-module/config/crd/components.platform.opendatahub.io_sparkoperators.yaml
-      baseline-refs: 1ca80c029a780e3bb153a014c7f49fd916ec3834  # main HEAD at onboarding (2026-11-20); CRD absent at spark-operator-2.4.0
+      baseline-refs: bf909c6e354deff65a4742ad7c874f0af9cd9137  # odh-3.6.0
       mode: enforce
 
   # Every OpenAPI document and CRD manifest must be a contract, a generator
@@ -65,7 +62,7 @@ jobs:
     uses: red-hat-data-services/api-contract-tests/.github/workflows/provider-coverage-check.yml@latest
     with:
       contract-set: .rhoai/contracts.yaml
-      baseline-refs: b43103900e5fcb2f665f1f16220edc49aa116c6c  # spark-operator-2.4.0
+      baseline-refs: bf909c6e354deff65a4742ad7c874f0af9cd9137  # odh-3.6.0
       yq-version: "4.45.1"
       crd-globs: >-
         config/crd/bases/*.yaml
