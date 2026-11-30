@@ -29,6 +29,7 @@ import (
 	extensionsv1beta1 "k8s.io/api/extensions/v1beta1"
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -132,7 +133,7 @@ func NewReconciler(
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;update;patch
 // +kubebuilder:rbac:groups=extensions,resources=ingresses,verbs=get;create;update;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;create;update;delete
-// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=create;patch
 // +kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get
 // +kubebuilder:rbac:groups=sparkoperator.k8s.io,resources=sparkapplications,verbs=get;list;watch;delete
 // +kubebuilder:rbac:groups=sparkoperator.k8s.io,resources=sparkapplications/status,verbs=update
@@ -361,7 +362,7 @@ func (r *Reconciler) reconcileNewSparkApplication(ctx context.Context, req ctrl.
 			app := old.DeepCopy()
 
 			r.submitSparkApplication(ctx, app)
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -445,7 +446,7 @@ func (r *Reconciler) reconcileSubmittedSparkApplication(ctx context.Context, req
 				}
 			}
 
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 
@@ -501,7 +502,7 @@ func (r *Reconciler) reconcileFailedSubmissionSparkApplication(ctx context.Conte
 				r.recordSparkApplicationEvent(app)
 			}
 
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -541,13 +542,7 @@ func (r *Reconciler) reconcileRunningSparkApplication(ctx context.Context, req c
 				return fmt.Errorf("failed to ensure driver PDB: %v", err)
 			}
 
-			// Ensure the operand NetworkPolicies (gated on the OperandNetworkPolicy
-			// feature gate, off by default). No-op when the gate is disabled.
-			if err := networkpolicy.EnsureForSparkApplication(ctx, r.client, r.scheme, app, app.Status.SparkApplicationID); err != nil {
-				return fmt.Errorf("failed to ensure operand network policies: %v", err)
-			}
-
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 
@@ -584,7 +579,7 @@ func (r *Reconciler) reconcilePendingRerunSparkApplication(ctx context.Context, 
 			} else {
 				logger.Info("Resources associated with SparkApplication still exist")
 			}
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -619,7 +614,7 @@ func (r *Reconciler) reconcileInvalidatingSparkApplication(ctx context.Context, 
 				r.resetSparkApplicationStatus(app)
 				app.Status.AppState.State = v1beta2.ApplicationStatePendingRerun
 			}
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -657,7 +652,7 @@ func (r *Reconciler) reconcileSucceedingSparkApplication(ctx context.Context, re
 			} else {
 				app.Status.AppState.State = v1beta2.ApplicationStateCompleted
 			}
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -707,7 +702,7 @@ func (r *Reconciler) reconcileFailingSparkApplication(ctx context.Context, req c
 			} else {
 				app.Status.AppState.State = v1beta2.ApplicationStateFailed
 			}
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -760,7 +755,7 @@ func (r *Reconciler) reconcileTerminatedSparkApplication(ctx context.Context, re
 		return ctrl.Result{Requeue: true}, err
 	}
 
-	if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+	if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 		return ctrl.Result{Requeue: true}, err
 	}
 
@@ -805,7 +800,7 @@ func (r *Reconciler) reconcileUnknownSparkApplication(ctx context.Context, req c
 			if err := r.updateSparkApplicationState(ctx, app); err != nil {
 				return err
 			}
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -845,7 +840,7 @@ func (r *Reconciler) reconcileSuspendingSparkApplication(ctx context.Context, re
 			}
 			r.resetSparkApplicationStatus(app)
 
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -885,7 +880,7 @@ func (r *Reconciler) reconcileSuspendedSparkApplication(ctx context.Context, req
 			} else {
 				logger.Info("Resources associated with SparkApplication still exist")
 			}
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -916,7 +911,7 @@ func (r *Reconciler) reconcileResumingSparkApplication(ctx context.Context, req 
 			r.recordSparkApplicationEvent(app)
 
 			r.submitSparkApplication(ctx, app)
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 			return nil
@@ -942,7 +937,7 @@ func (r *Reconciler) transitionToSuspending(ctx context.Context, req ctrl.Reques
 			app := old.DeepCopy()
 
 			app.Status.AppState.State = v1beta2.ApplicationStateSuspending
-			if err := r.updateSparkApplicationStatus(ctx, app); err != nil {
+			if err := r.updateSparkApplicationStatus(ctx, old, app); err != nil {
 				return err
 			}
 
@@ -1069,6 +1064,7 @@ func (r *Reconciler) updateDriverState(ctx context.Context, app *v1beta2.SparkAp
 				nil,
 				corev1.EventTypeWarning,
 				common.EventSparkDriverNotFound,
+				"Reconcile",
 				"Driver pod %s not found after grace period %v, marking application as Failing",
 				app.Status.DriverInfo.PodName,
 				r.options.DriverPodCreationGracePeriod,
@@ -1239,8 +1235,11 @@ func (r *Reconciler) updateSparkApplicationState(ctx context.Context, app *v1bet
 	return nil
 }
 
-// updateSparkApplicationStatus updates the status of the SparkApplication.
-func (r *Reconciler) updateSparkApplicationStatus(ctx context.Context, app *v1beta2.SparkApplication) error {
+// updateSparkApplicationStatus updates the status of the SparkApplication if it differs from the old one.
+func (r *Reconciler) updateSparkApplicationStatus(ctx context.Context, old, app *v1beta2.SparkApplication) error {
+	if equality.Semantic.DeepEqual(old.Status, app.Status) {
+		return nil
+	}
 	if err := r.client.Status().Update(ctx, app); err != nil {
 		return err
 	}
@@ -1404,6 +1403,7 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 			nil,
 			corev1.EventTypeNormal,
 			common.EventSparkApplicationAdded,
+			"Reconcile",
 			"SparkApplication %s was added, enqueuing it for submission",
 			app.Name,
 		)
@@ -1413,6 +1413,7 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 			nil,
 			corev1.EventTypeNormal,
 			common.EventSparkApplicationSubmitted,
+			"Reconcile",
 			"SparkApplication %s was submitted successfully",
 			app.Name,
 		)
@@ -1422,6 +1423,7 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 			nil,
 			corev1.EventTypeWarning,
 			common.EventSparkApplicationSubmissionFailed,
+			"Reconcile",
 			"failed to submit SparkApplication %s: %s",
 			app.Name,
 			app.Status.AppState.ErrorMessage,
@@ -1432,6 +1434,7 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 			nil,
 			corev1.EventTypeNormal,
 			common.EventSparkApplicationCompleted,
+			"Reconcile",
 			"SparkApplication %s completed",
 			app.Name,
 		)
@@ -1441,6 +1444,7 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 			nil,
 			corev1.EventTypeWarning,
 			common.EventSparkApplicationFailed,
+			"Reconcile",
 			"SparkApplication %s failed: %s",
 			app.Name,
 			app.Status.AppState.ErrorMessage,
@@ -1451,6 +1455,7 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 			nil,
 			corev1.EventTypeWarning,
 			common.EventSparkApplicationPendingRerun,
+			"Reconcile",
 			"SparkApplication %s is pending rerun",
 			app.Name,
 		)
@@ -1460,6 +1465,7 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 			nil,
 			corev1.EventTypeWarning,
 			common.EventSparkApplicationSuspending,
+			"Reconcile",
 			"SparkApplication %s is suspending",
 			app.Name,
 		)
@@ -1469,6 +1475,7 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 			nil,
 			corev1.EventTypeWarning,
 			common.EventSparkApplicationSuspended,
+			"Reconcile",
 			"SparkApplication %s is suspended",
 			app.Name,
 		)
@@ -1478,6 +1485,7 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 			nil,
 			corev1.EventTypeWarning,
 			common.EventSparkApplicationResuming,
+			"Reconcile",
 			"SparkApplication %s is resuming",
 			app.Name,
 		)
@@ -1487,30 +1495,30 @@ func (r *Reconciler) recordSparkApplicationEvent(app *v1beta2.SparkApplication) 
 func (r *Reconciler) recordDriverEvent(app *v1beta2.SparkApplication, state v1beta2.DriverState, name string) {
 	switch state {
 	case v1beta2.DriverStatePending:
-		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkDriverPending, "Driver %s is pending", name)
+		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkDriverPending, "Reconcile", "Driver %s is pending", name)
 	case v1beta2.DriverStateRunning:
-		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkDriverRunning, "Driver %s is running", name)
+		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkDriverRunning, "Reconcile", "Driver %s is running", name)
 	case v1beta2.DriverStateCompleted:
-		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkDriverCompleted, "Driver %s completed", name)
+		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkDriverCompleted, "Reconcile", "Driver %s completed", name)
 	case v1beta2.DriverStateFailed:
-		r.recorder.Eventf(app, nil, corev1.EventTypeWarning, common.EventSparkDriverFailed, "Driver %s failed", name)
+		r.recorder.Eventf(app, nil, corev1.EventTypeWarning, common.EventSparkDriverFailed, "Reconcile", "Driver %s failed", name)
 	case v1beta2.DriverStateUnknown:
-		r.recorder.Eventf(app, nil, corev1.EventTypeWarning, common.EventSparkDriverUnknown, "Driver %s in unknown state", name)
+		r.recorder.Eventf(app, nil, corev1.EventTypeWarning, common.EventSparkDriverUnknown, "Reconcile", "Driver %s in unknown state", name)
 	}
 }
 
 func (r *Reconciler) recordExecutorEvent(app *v1beta2.SparkApplication, state v1beta2.ExecutorState, args ...any) {
 	switch state {
 	case v1beta2.ExecutorStatePending:
-		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkExecutorPending, "Executor %s is pending", app.Name, args...)
+		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkExecutorPending, "Reconcile", "Executor %s is pending", args...)
 	case v1beta2.ExecutorStateRunning:
-		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkExecutorRunning, "Executor %s is running", app.Name, args...)
+		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkExecutorRunning, "Reconcile", "Executor %s is running", args...)
 	case v1beta2.ExecutorStateCompleted:
-		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkExecutorCompleted, "Executor %s completed", app.Name, args...)
+		r.recorder.Eventf(app, nil, corev1.EventTypeNormal, common.EventSparkExecutorCompleted, "Reconcile", "Executor %s completed", args...)
 	case v1beta2.ExecutorStateFailed:
-		r.recorder.Eventf(app, nil, corev1.EventTypeWarning, common.EventSparkExecutorFailed, "Executor %s failed with ExitCode: %d, Reason: %s, Pod Message: %s", app.Name, args...)
+		r.recorder.Eventf(app, nil, corev1.EventTypeWarning, common.EventSparkExecutorFailed, "Reconcile", "Executor %s failed with ExitCode: %d, Reason: %s, Pod Message: %s", args...)
 	case v1beta2.ExecutorStateUnknown:
-		r.recorder.Eventf(app, nil, corev1.EventTypeWarning, common.EventSparkExecutorUnknown, "Executor %s in unknown state", app.Name, args...)
+		r.recorder.Eventf(app, nil, corev1.EventTypeWarning, common.EventSparkExecutorUnknown, "Reconcile", "Executor %s in unknown state", args...)
 	}
 }
 
