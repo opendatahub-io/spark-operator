@@ -45,7 +45,8 @@ jobs:
           exclude: |
             ^\.codecov\.yml$
             ^\.github/actions/kind-cluster-setup/
-            ^\.github/workflows/(_notify-on-failure|_run-kustomize-e2e|build-quay|codecov|disconnected-readiness|integration-odh|midstream-e2e|operator-chaos|pushImageToDPQuay|semgrep-tls|spark-operator-module-ci|tls-lint|upstream-sync)\.ya?ml$
+            ^\.github/workflows/(_notify-on-failure|_run-kustomize-e2e|build-quay|codecov|disconnected-readiness|fullsend|fullsend-fork-pr|integration-odh|midstream-e2e|operator-chaos|prioritize|pushImageToDPQuay|semgrep-tls|spark-operator-module-ci|tls-lint|upstream-sync)\.ya?ml$
+            ^\.fullsend/
             ^\.tekton/
             ^Dockerfile$
             ^api/v1beta2/defaults\.go$
