@@ -17,13 +17,16 @@ limitations under the License.
 package util_test
 
 import (
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/utils/ptr"
 
 	"github.com/kubeflow/spark-operator/v2/api/v1beta2"
@@ -346,6 +349,24 @@ var _ = Describe("GetDefaultUIIngressName", func() {
 	})
 })
 
+var _ = Describe("GetDriverIngressServiceName", func() {
+	It("Should return the default driver ingress service name", func() {
+		app := &v1beta2.SparkApplication{ObjectMeta: metav1.ObjectMeta{Name: "test-app"}}
+		Expect(util.GetDriverIngressServiceName(app, 4040)).To(Equal("test-app-driver-4040"))
+	})
+
+	It("Should keep the service name a valid DNS-1035 label for the longest accepted app name", func() {
+		app := &v1beta2.SparkApplication{ObjectMeta: metav1.ObjectMeta{Name: "a" + strings.Repeat("b", 62)}}
+		for _, port := range []int32{80, 4040, 65535} {
+			serviceName := util.GetDriverIngressServiceName(app, port)
+			Expect(validation.IsDNS1035Label(serviceName)).To(BeEmpty(), serviceName)
+			Expect(serviceName).To(HavePrefix(app.Name[:41]))
+		}
+		Expect(util.GetDriverIngressServiceName(app, 4040)).To(HaveSuffix("-driver-4040"))
+		Expect(util.GetDriverIngressServiceName(app, 4040)).NotTo(Equal(util.GetDriverIngressServiceName(app, 4041)))
+	})
+})
+
 var _ = Describe("IsDriverTerminated", func() {
 	It("Should check whether driver is terminated", func() {
 		Expect(util.IsDriverTerminated(v1beta2.DriverStatePending)).To(BeFalse())
@@ -494,6 +515,40 @@ var _ = Describe("GetExecutorRequestResource", func() {
 			resources := util.GetExecutorRequestResource(app)
 			Expect(resources).NotTo(BeEmpty())
 		})
+	})
+})
+
+var _ = Describe("Request resource memory", func() {
+	app := &v1beta2.SparkApplication{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-app",
+			Namespace: "test-namespace",
+		},
+		Spec: v1beta2.SparkApplicationSpec{
+			Driver: v1beta2.DriverSpec{
+				SparkPodSpec: v1beta2.SparkPodSpec{
+					Memory:         ptr.To("1g"),
+					MemoryOverhead: ptr.To("512m"),
+				},
+			},
+			Executor: v1beta2.ExecutorSpec{
+				Instances: ptr.To[int32](2),
+				SparkPodSpec: v1beta2.SparkPodSpec{
+					Memory:         ptr.To("2G"),
+					MemoryOverhead: ptr.To("256m"),
+				},
+			},
+		},
+	}
+
+	It("Should interpret Spark memory units in the driver request", func() {
+		resources := util.GetDriverRequestResource(app)
+		Expect(resources[corev1.ResourceMemory]).To(BeComparableTo(resource.MustParse("1536Mi")))
+	})
+
+	It("Should interpret Spark memory units in the executor request", func() {
+		resources := util.GetExecutorRequestResource(app)
+		Expect(resources[corev1.ResourceMemory]).To(BeComparableTo(resource.MustParse("4608Mi")))
 	})
 })
 
@@ -653,3 +708,18 @@ var _ = Describe("TimeUntilNextRetryDue", func() {
 		})
 	})
 })
+
+var _ = DescribeTable("IsJVMApp",
+	func(appType v1beta2.SparkApplicationType, expected bool) {
+		app := &v1beta2.SparkApplication{
+			Spec: v1beta2.SparkApplicationSpec{
+				Type: appType,
+			},
+		}
+		Expect(util.IsJVMApp(app)).To(Equal(expected))
+	},
+	Entry("Java", v1beta2.SparkApplicationTypeJava, true),
+	Entry("Scala", v1beta2.SparkApplicationTypeScala, true),
+	Entry("Python", v1beta2.SparkApplicationTypePython, false),
+	Entry("R", v1beta2.SparkApplicationTypeR, false),
+)

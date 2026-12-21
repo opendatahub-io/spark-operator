@@ -46,7 +46,8 @@ env:
 jobs:
   build:
     name: Build ${{ matrix.image }} (${{ matrix.platform }})
-    runs-on: ubuntu-latest
+    # Build each platform on a native runner; emulating arm64 with QEMU is much slower.
+    runs-on: ${{ matrix.runner }}
 
     permissions:
       contents: read
@@ -61,6 +62,11 @@ jobs:
         platform:
           - linux/amd64
           - linux/arm64
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-26.04-arm
 
     steps:
       - name: Checkout source code
@@ -128,15 +134,12 @@ jobs:
           images: ${{ env.IMAGE_NAME }}
           tags: ${{ env.TAG_SPEC }}
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
-
       - name: Set up Docker buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Login to container registry
         if: inputs.publish
-        uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4.2.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.IMAGE_REGISTRY }}
           username: ${{ github.actor }}
@@ -282,7 +285,7 @@ jobs:
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Login to container registry
-        uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4.2.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.IMAGE_REGISTRY }}
           username: ${{ github.actor }}
