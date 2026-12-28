@@ -319,34 +319,36 @@ func start() {
 
 	// Create the client rest config. Use kubeConfig if given, otherwise assume in-cluster.
 	cfg, err := ctrl.GetConfig()
-	cfg.WarningHandler = rest.NoWarnings{}
 	if err != nil {
 		logger.Error(err, "failed to get kube config")
 		os.Exit(1)
 	}
 
+	cfg.WarningHandler = rest.NoWarnings{}
 	cfg.QPS = kubeAPIQPS
 	cfg.Burst = kubeAPIBurst
 
-	// Fetch the OpenShift cluster TLS profile (or hardened defaults) before
-	// creating the manager so metrics and REST submission share one policy.
-	mgr, tlsOptions, profileResult, err := newManagerWithTLSProfile(
-		func() (operatortls.FetchResult, error) {
-			return operatortls.FetchTLSProfile(cfg, operatorscheme.ControllerScheme)
-		},
-		func(tlsOptions []func(*tls.Config)) (ctrl.Manager, error) {
-			mgr, err := ctrl.NewManager(cfg, ctrl.Options{
-				Scheme: operatorscheme.ControllerScheme,
-				Cache:  newCacheOptions(),
-				Client: client.Options{
-					Cache: &client.CacheOptions{
-						// TODO: If Ingress reconciliation is added, move these to ByObject with a label selector.
-						// Currently write-only (created with OwnerReferences, no Watches/Owns registered).
-						DisableFor: []client.Object{
-							&networkingv1.Ingress{},
-							&extensionsv1beta1.Ingress{},
-						},
-					},
+	// Create the manager.
+	tlsOptions, err := operatortls.SetupTLS("metric", tlsMinVersion, tlsCipherSuites)
+	if err != nil {
+		logger.Error(err, "Failed to set up TLS")
+		os.Exit(1)
+	}
+	extraMetricsHandlers, err := metrics.ExtraHandlers(metricsEndpoint)
+	if err != nil {
+		logger.Error(err, "Failed to set up metrics endpoint")
+		os.Exit(1)
+	}
+	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+		Scheme: operatorscheme.ControllerScheme,
+		Cache:  newCacheOptions(),
+		Client: client.Options{
+			Cache: &client.CacheOptions{
+				// TODO: If Ingress reconciliation is added, move these to ByObject with a label selector.
+				// Currently write-only (created with OwnerReferences, no Watches/Owns registered).
+				DisableFor: []client.Object{
+					&networkingv1.Ingress{},
+					&extensionsv1beta1.Ingress{},
 				},
 				Metrics: newMetricsOptions(metricsBindAddress, secureMetrics, metricsCertDir, tlsOptions),
 				WebhookServer: ctrlwebhook.NewServer(ctrlwebhook.Options{
@@ -366,7 +368,35 @@ func start() {
 			}
 			return mgr, err
 		},
-	)
+		Metrics: metricsserver.Options{
+			BindAddress:   metricsBindAddress,
+			SecureServing: secureMetrics,
+			TLSOpts:       tlsOptions,
+			ExtraHandlers: extraMetricsHandlers,
+		},
+		WebhookServer: ctrlwebhook.NewServer(ctrlwebhook.Options{
+			TLSOpts: tlsOptions,
+		}),
+		HealthProbeBindAddress:  healthProbeBindAddress,
+		PprofBindAddress:        pprofBindAddress,
+		LeaderElection:          enableLeaderElection,
+		LeaderElectionID:        leaderElectionLockName,
+		LeaderElectionNamespace: leaderElectionLockNamespace,
+		LeaseDuration:           &leaderElectionLeaseDuration,
+		RenewDeadline:           &leaderElectionRenewDeadline,
+		RetryPeriod:             &leaderElectionRetryPeriod,
+		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
+		// when the Manager ends. This requires the binary to immediately end when the
+		// Manager is stopped, otherwise, this setting is unsafe. Setting this significantly
+		// speeds up voluntary leader transitions as the new leader don't have to wait
+		// LeaseDuration time first.
+		//
+		// In the default scaffold provided, the program ends immediately after
+		// the manager stops, so would be fine to enable this option. However,
+		// if you are doing or is intended to do any operation such as perform cleanups
+		// after the manager stops then its usage might be unsafe.
+		// LeaderElectionReleaseOnCancel: true,
+	})
 	if err != nil {
 		os.Exit(1)
 	}

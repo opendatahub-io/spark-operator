@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
@@ -159,7 +160,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, options controller.Optio
 							Namespace: e.Object.GetNamespace(),
 							Name:      name,
 						}
-						q.AddRateLimited(reconcile.Request{NamespacedName: key})
+						q.Add(reconcile.Request{NamespacedName: key})
 					}
 				},
 				UpdateFunc: func(ctx context.Context, e event.TypedUpdateEvent[client.Object], q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
@@ -170,7 +171,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, options controller.Optio
 							Namespace: e.ObjectNew.GetNamespace(),
 							Name:      name,
 						}
-						q.AddRateLimited(reconcile.Request{NamespacedName: key})
+						q.Add(reconcile.Request{NamespacedName: key})
 					}
 				},
 				DeleteFunc: func(ctx context.Context, e event.TypedDeleteEvent[client.Object], q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
@@ -181,7 +182,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, options controller.Optio
 							Namespace: e.Object.GetNamespace(),
 							Name:      name,
 						}
-						q.AddRateLimited(reconcile.Request{NamespacedName: key})
+						q.Add(reconcile.Request{NamespacedName: key})
 					}
 				},
 				GenericFunc: func(ctx context.Context, e event.TypedGenericEvent[client.Object], q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
@@ -192,7 +193,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager, options controller.Optio
 							Namespace: e.Object.GetNamespace(),
 							Name:      name,
 						}
-						q.AddRateLimited(reconcile.Request{NamespacedName: key})
+						q.Add(reconcile.Request{NamespacedName: key})
 					}
 				},
 			},
@@ -259,7 +260,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (reconcile
 	if err := r.updateSparkConnectStatus(ctx, old, conn); err != nil {
 		if errors.IsConflict(err) {
 			logger.V(1).Info("conflict updating SparkConnect status")
-			return ctrl.Result{Requeue: true}, nil
+			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 		return ctrl.Result{}, fmt.Errorf("failed to update SparkConnect status: %v", err)
 	}
@@ -378,14 +379,6 @@ func (r *Reconciler) mutateServerPod(ctx context.Context, conn *v1alpha1.SparkCo
 			pod.Labels = maps.Clone(template.Labels)
 			pod.Annotations = maps.Clone(template.Annotations)
 			template.Spec.DeepCopyInto(&pod.Spec)
-		}
-
-		// Fall back to the operator-level default service account. This must happen after the
-		// pod template has been copied above, which would otherwise overwrite it.
-		if pod.Spec.ServiceAccountName == "" && r.options.DefaultServiceAccount != "" {
-			pod.Spec.ServiceAccountName = r.options.DefaultServiceAccount
-			ctrl.LoggerFrom(ctx).Info("Applied default service account to Spark Connect server pod",
-				"serviceAccount", r.options.DefaultServiceAccount)
 		}
 
 		// Fall back to the operator-level default service account. This must happen after the
